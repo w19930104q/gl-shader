@@ -27,7 +27,7 @@ function Shader(gl) {
 var proto = Shader.prototype
 
 proto.bind = function() {
-  if(!this.program) {
+  if(!this.program || !this.gl.isProgram(this.program)) {
     this._relink()
   }
 
