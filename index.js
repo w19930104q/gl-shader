@@ -104,30 +104,35 @@ proto.update = function(
   var wrapper = this
   var gl      = wrapper.gl
 
-  //Compile vertex and fragment shaders
-  var pvref = wrapper._vref
-  wrapper._vref = shaderCache.shader(gl, gl.VERTEX_SHADER, vertSource)
-  if(pvref) {
-    pvref.dispose()
+  //Compile both shaders first without modifying wrapper state,
+  //so that a fragment (or vertex) compilation failure leaves the
+  //previous program, parameter locations and attribute locations
+  //entirely intact for immediate re-use.
+  var newVref = shaderCache.shader(gl, gl.VERTEX_SHADER, vertSource)
+  var newFref
+  try {
+    newFref = shaderCache.shader(gl, gl.FRAGMENT_SHADER, fragSource)
+  } catch(e) {
+    newVref.dispose()
+    throw e
   }
-  wrapper.vertShader = wrapper._vref.shader
-  var pfref = this._fref
-  wrapper._fref = shaderCache.shader(gl, gl.FRAGMENT_SHADER, fragSource)
-  if(pfref) {
-    pfref.dispose()
-  }
-  wrapper.fragShader = wrapper._fref.shader
+
+  var newVertShader = newVref.shader
+  var newFragShader = newFref.shader
 
   //If uniforms/attributes is not specified, use RT reflection
   if(!uniforms || !attributes) {
 
     //Create initial test program
     var testProgram = gl.createProgram()
-    gl.attachShader(testProgram, wrapper.fragShader)
-    gl.attachShader(testProgram, wrapper.vertShader)
+    gl.attachShader(testProgram, newFragShader)
+    gl.attachShader(testProgram, newVertShader)
     gl.linkProgram(testProgram)
     if(!gl.getProgramParameter(testProgram, gl.LINK_STATUS)) {
       var errLog = gl.getProgramInfoLog(testProgram)
+      gl.deleteProgram(testProgram)
+      newVref.dispose()
+      newFref.dispose()
       throw new GLError(errLog, 'Error linking program:' + errLog)
     }
 
@@ -138,6 +143,17 @@ proto.update = function(
     //Release test program
     gl.deleteProgram(testProgram)
   }
+
+  //Both shaders compiled and linked successfully — now commit the
+  //new state and release the previous generation.
+  var pvref = wrapper._vref
+  var pfref = wrapper._fref
+  wrapper._vref      = newVref
+  wrapper._fref      = newFref
+  wrapper.vertShader = newVertShader
+  wrapper.fragShader = newFragShader
+  if(pvref) pvref.dispose()
+  if(pfref) pfref.dispose()
 
   //Sort attributes lexicographically
   // overrides undefined WebGL behavior for attribute locations
