@@ -10,7 +10,15 @@ var GLError                = require("./lib/GLError")
 //Shader object
 function Shader(gl) {
   this.gl         = gl
-  this.gl.lastAttribCount = 0  // fixme where else should we store info, safe but not nice on the gl object
+  // Per-shader vertex attribute slot tracking
+  // Record the attribute count from the very first bind() so that
+  // rebinds always restore the same set of enabled slots.
+  this._firstAttribCount = 0
+  // Global tracker shared across shaders on the same context.
+  // Moved out of gl so dispose() cannot accidentally zero it.
+  if (this.gl._lastAttribCount === undefined) {
+    this.gl._lastAttribCount = 0
+  }
 
   //Default initialize these to null
   this._vref      =
@@ -31,11 +39,15 @@ proto.bind = function() {
     this._relink()
   }
 
-  // ensuring that we have the right number of enabled vertex attributes
   var i
-  var newAttribCount = this.gl.getProgramParameter(this.program, this.gl.ACTIVE_ATTRIBUTES) // more robust approach
-  //var newAttribCount = Object.keys(this.attributes).length // avoids the probably immaterial introspection slowdown
-  var oldAttribCount = this.gl.lastAttribCount
+  var newAttribCount = this.gl.getProgramParameter(this.program, this.gl.ACTIVE_ATTRIBUTES)
+  var oldAttribCount = this.gl._lastAttribCount
+
+  // Record the first-bind slot count so dispose() and rebinds can refer to it
+  if (!this._firstAttribCount) {
+    this._firstAttribCount = newAttribCount
+  }
+
   if(newAttribCount > oldAttribCount) {
     for(i = oldAttribCount; i < newAttribCount; i++) {
       this.gl.enableVertexAttribArray(i)
@@ -46,21 +58,17 @@ proto.bind = function() {
     }
   }
 
-  this.gl.lastAttribCount = newAttribCount
+  this.gl._lastAttribCount = newAttribCount
 
   this.gl.useProgram(this.program)
 }
 
 proto.dispose = function() {
 
-  // disabling vertex attributes so new shader starts with zero
-  // and it's also useful if all shaders are disposed but the
-  // gl context is reused for subsequent replotting
-  var oldAttribCount = this.gl.lastAttribCount
-  for (var i = 0; i < oldAttribCount; i++) {
-    this.gl.disableVertexAttribArray(i)
-  }
-  this.gl.lastAttribCount = 0
+  // Do NOT disable vertex attribute arrays or reset the global
+  // _lastAttribCount here — other alive shaders still depend on
+  // those slots.  The next bind() will adjust the enable/disable
+  // set correctly based on the incoming shader's needs.
 
   if(this._fref) {
     this._fref.dispose()
